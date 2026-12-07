@@ -1,5 +1,5 @@
 {
-  "name": "Handwerk: Kundenanfragen per E-Mail sortieren, Notfälle melden, fehlende Angaben nachfragen",
+  "name": "Sort trade business inquiries from email with OpenAI and Google Sheets",
   "nodes": [
     {
       "parameters": {
@@ -14,7 +14,7 @@
       "typeVersion": 2,
       "position": [
         0,
-        300
+        380
       ]
     },
     {
@@ -62,12 +62,46 @@
       "typeVersion": 3.4,
       "position": [
         220,
-        300
+        380
       ]
     },
     {
       "parameters": {
-        "text": "={{ 'Betreff: ' + $('New inquiry email').item.json.subject + '\\n\\n' + ($('New inquiry email').item.json.text || $('New inquiry email').item.json.textPlain || '') }}",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c745e8bc-6940-4315-ab42-f65310217e71",
+              "leftValue": "={{ /auto-replied/i.test($json.metadata?.['auto-submitted'] ?? '') || !!$json.metadata?.['x-autoreply'] || !!$json.metadata?.['x-autorespond'] || /mailer-daemon|postmaster@/i.test($json.from ?? '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4148eb9a-e15e-4157-a271-6539b251f74b",
+      "name": "Skip auto-replies and bounces",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ 'Betreff: ' + ($json.subject ?? '') + '\\n\\n' + ($json.textPlain || $json.text || ($json.textHtml ?? '').replace(/<[^>]+>/g, ' ')) }}",
         "schemaType": "manual",
         "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"customer_name\": {\n      \"type\": \"string\",\n      \"description\": \"Full name of the customer, empty if not given\"\n    },\n    \"phone\": {\n      \"type\": \"string\",\n      \"description\": \"Phone number as written, empty if not given\"\n    },\n    \"street\": {\n      \"type\": \"string\",\n      \"description\": \"Street and house number of the job site, empty if not given\"\n    },\n    \"postcode\": {\n      \"type\": \"string\",\n      \"description\": \"Postcode of the job site (5 digits DE, 4 digits AT/CH), empty if not given\"\n    },\n    \"city\": {\n      \"type\": \"string\",\n      \"description\": \"City of the job site, empty if not given\"\n    },\n    \"trade\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Sanitär\",\n        \"Heizung\",\n        \"Klima/Lüftung\",\n        \"Elektro\",\n        \"Sonstiges\"\n      ],\n      \"description\": \"Which trade the request belongs to\"\n    },\n    \"request_type\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Notdienst\",\n        \"Reparatur\",\n        \"Wartung\",\n        \"Neuinstallation/Angebot\",\n        \"Sonstiges\"\n      ]\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"emergency\",\n        \"soon\",\n        \"plannable\"\n      ],\n      \"description\": \"emergency = active water leak, no heating or hot water in cold weather, gas smell, flooding; soon = defect without immediate damage; plannable = maintenance, quote, new installation\"\n    },\n    \"device_info\": {\n      \"type\": \"string\",\n      \"description\": \"Device, manufacturer, model or age if mentioned (e.g. 'Gastherme Vaillant, ca. 15 Jahre'), empty if not given\"\n    },\n    \"property_type\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Einfamilienhaus\",\n        \"Wohnung\",\n        \"Mehrfamilienhaus\",\n        \"Gewerbe\",\n        \"unbekannt\"\n      ]\n    },\n    \"preferred_dates\": {\n      \"type\": \"string\",\n      \"description\": \"Preferred dates or times mentioned by the customer, empty if none\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"Summary of the request in German, at most two sentences, factual\"\n    }\n  },\n  \"required\": [\n    \"trade\",\n    \"request_type\",\n    \"urgency\",\n    \"summary\"\n  ]\n}",
         "options": {
@@ -79,9 +113,10 @@
       "type": "@n8n/n8n-nodes-langchain.informationExtractor",
       "typeVersion": 1.2,
       "position": [
-        440,
-        300
-      ]
+        760,
+        380
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -99,21 +134,22 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.2,
       "position": [
-        440,
-        520
+        760,
+        600
       ]
     },
     {
       "parameters": {
-        "jsCode": "// Combines the AI result with the original email and decides what is missing.\nconst settings = $('Settings').first().json;\nconst mail = $('New inquiry email').first().json;\nconst ai = $input.first().json.output ?? $input.first().json;\n\nconst fromRaw = String(mail.from ?? '');\nconst senderEmail = (fromRaw.match(/<([^>]+)>/)?.[1] ?? fromRaw).trim();\n\n// Service area: list of postcode prefixes from Settings, e.g. \"40, 41, 42\"\nconst prefixes = String(settings.serviceAreaPostcodePrefixes || '')\n  .split(',').map(p => p.trim()).filter(Boolean);\nconst postcode = String(ai.postcode || '').trim();\nlet inServiceArea = 'unbekannt';\nif (postcode && prefixes.length) {\n  inServiceArea = prefixes.some(p => postcode.startsWith(p)) ? 'ja' : 'nein';\n}\n\n// What we need before someone can call back or plan the job\nconst missing = [];\nif (!String(ai.phone || '').trim()) missing.push('Telefonnummer für den Rückruf');\nif (!postcode || !String(ai.street || '').trim()) missing.push('Adresse des Einsatzorts (Straße, Hausnummer, PLZ)');\nif (['Reparatur', 'Wartung'].includes(ai.request_type) && !String(ai.device_info || '').trim()) {\n  missing.push('Gerät und Hersteller (z. B. Typenschild), gern mit Foto');\n}\n\nconst urgencyLabel = { emergency: 'Notfall', soon: 'zeitnah', plannable: 'planbar' }[ai.urgency] ?? 'planbar';\n\nreturn [{\n  json: {\n    receivedAt: $now.setZone(settings.timezone || 'Europe/Berlin').toFormat('yyyy-MM-dd HH:mm'),\n    senderEmail,\n    subject: mail.subject ?? '',\n    customerName: ai.customer_name ?? '',\n    phone: ai.phone ?? '',\n    address: [ai.street, [postcode, ai.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),\n    trade: ai.trade,\n    requestType: ai.request_type,\n    urgency: ai.urgency,\n    urgencyLabel,\n    deviceInfo: ai.device_info ?? '',\n    propertyType: ai.property_type ?? 'unbekannt',\n    preferredDates: ai.preferred_dates ?? '',\n    summary: ai.summary ?? '',\n    inServiceArea,\n    missingInfo: missing,\n    missingInfoText: missing.join('; '),\n    isEmergency: ai.urgency === 'emergency',\n    needsFollowUp: missing.length > 0 && ai.urgency !== 'emergency' && inServiceArea !== 'nein',\n  }\n}];"
+        "jsCode": "// Combines the AI result with the original email and decides what is missing.\nconst settings = $('Settings').item.json;\nconst mail = settings; // Settings passes the email fields through\nconst aiFailed = !$json.output;\nconst ai = $json.output ?? {};\n\n// Contact forms often send from their own address and put the customer in Reply-To\nconst meta = mail.metadata ?? {};\nconst replyTo = String(meta['reply-to'] ?? '').trim();\nconst fromRaw = replyTo || String(mail.from ?? '');\nconst senderEmail = (fromRaw.match(/<([^>]+)>/)?.[1] ?? fromRaw).trim();\n\n// Never answer machines, newsletters or our own address, and ask only once per conversation\nconst subject = String(mail.subject ?? '');\nconst isAutomatic = /auto-generated/i.test(meta['auto-submitted'] ?? '') && !replyTo;\nconst isBulk = !!meta['list-unsubscribe'] || /bulk|list|junk/i.test(meta.precedence ?? '');\nconst isOwnOrNoReply = /no-?_?reply|donotreply/i.test(senderEmail)\n  || senderEmail.toLowerCase() === String(settings.senderAddress).toLowerCase();\nconst isReply = /\\b(re|aw|antw|wg|fwd?):/i.test(subject)\n  || /abwesen|automatische antwort|out of office|auto(matic)?[ -]?reply/i.test(subject);\nconst canAsk = senderEmail.includes('@') && !isAutomatic && !isBulk && !isOwnOrNoReply && !isReply;\n\n// Service area: list of postcode prefixes from Settings, e.g. \"40, 41, 42\"\nconst prefixes = String(settings.serviceAreaPostcodePrefixes || '')\n  .split(',').map(p => p.trim()).filter(Boolean);\nconst postcode = String(ai.postcode || '').trim();\nlet inServiceArea = 'unbekannt';\nif (postcode && prefixes.length) {\n  inServiceArea = prefixes.some(p => postcode.startsWith(p)) ? 'ja' : 'nein';\n}\n\n// What we need before someone can call back or plan the job\nconst missing = [];\nif (!String(ai.phone || '').trim()) missing.push('Telefonnummer für den Rückruf');\nif (!postcode || !String(ai.street || '').trim()) missing.push('Adresse des Einsatzorts (Straße, Hausnummer, PLZ)');\nif (['Reparatur', 'Wartung'].includes(ai.request_type) && !String(ai.device_info || '').trim()) {\n  missing.push('Gerät und Hersteller (z. B. Typenschild), gern mit Foto');\n}\n\nconst urgencyLabel = { emergency: 'Notfall', soon: 'zeitnah', plannable: 'planbar' }[ai.urgency] ?? 'planbar';\nconst failedText = 'KI-Auswertung fehlgeschlagen, bitte E-Mail selbst lesen. Betreff: ' + subject;\n\nreturn {\n  json: {\n    receivedAt: $now.setZone(settings.timezone || 'Europe/Berlin').toFormat('yyyy-MM-dd HH:mm'),\n    senderEmail,\n    subject,\n    customerName: ai.customer_name ?? '',\n    phone: ai.phone ?? '',\n    address: [ai.street, [postcode, ai.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),\n    trade: ai.trade ?? 'Sonstiges',\n    requestType: ai.request_type ?? 'Sonstiges',\n    urgency: ai.urgency,\n    urgencyLabel: aiFailed ? 'bitte prüfen' : urgencyLabel,\n    deviceInfo: ai.device_info ?? '',\n    propertyType: ai.property_type ?? 'unbekannt',\n    preferredDates: ai.preferred_dates ?? '',\n    summary: aiFailed ? failedText : (ai.summary ?? ''),\n    inServiceArea,\n    missingInfo: missing,\n    missingInfoText: aiFailed ? '' : missing.join('; '),\n    aiFailed,\n    // If the AI step fails, a person has to look at the email, it could be an emergency\n    needsAlert: aiFailed || ai.urgency === 'emergency',\n    needsFollowUp: canAsk && !aiFailed && missing.length > 0 && ai.urgency !== 'emergency' && inServiceArea !== 'nein',\n  }\n};",
+        "mode": "runOnceForEachItem"
       },
       "id": "fea331fb-9342-439f-abc8-e976348c6257",
       "name": "Prepare inquiry",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        760,
-        300
+        1080,
+        380
       ]
     },
     {
@@ -219,8 +255,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        1000,
-        100
+        1400,
+        400
       ]
     },
     {
@@ -249,9 +285,12 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1220,
-        100
-      ]
+        1640,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "parameters": {
@@ -265,7 +304,7 @@
           "conditions": [
             {
               "id": "803f50d0-061f-4b49-a784-98026f61c886",
-              "leftValue": "={{ $json.isEmergency }}",
+              "leftValue": "={{ $json.needsAlert }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -279,21 +318,21 @@
         "options": {}
       },
       "id": "c1cb2b49-42a4-4ac4-88dc-d4c0a3527a88",
-      "name": "Emergency?",
+      "name": "Emergency or AI error?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1000,
-        300
+        1400,
+        180
       ]
     },
     {
       "parameters": {
         "fromEmail": "={{ $('Settings').first().json.senderAddress }}",
         "toEmail": "={{ $('Settings').first().json.emergencyRecipient }}",
-        "subject": "={{ 'NOTFALL: ' + $json.trade + ', ' + ($json.address || 'Adresse fehlt') }}",
+        "subject": "={{ $json.aiFailed ? 'BITTE PRÜFEN: Anfrage nicht ausgelesen' : 'NOTFALL: ' + $json.trade + ', ' + ($json.address || 'Adresse fehlt') }}",
         "emailFormat": "text",
-        "text": "={{ 'NOTFALL-Anfrage eingegangen (' + $json.receivedAt + ')\\n\\n' + 'Kunde: ' + ($json.customerName || 'unbekannt') + '\\n' + 'Telefon: ' + ($json.phone || 'fehlt, Antwort per E-Mail an ' + $json.senderEmail) + '\\n' + 'Einsatzort: ' + ($json.address || 'fehlt') + '\\n' + 'Gewerk: ' + $json.trade + '\\n\\n' + 'Worum es geht: ' + $json.summary + '\\n\\n' + 'Bitte sofort zurückrufen. Bei Gasgeruch an die Störungsnummer des Gasversorgers bzw. 112 verweisen.' }}",
+        "text": "={{ $json.aiFailed ? $json.summary + '\\n\\nAbsender: ' + $json.senderEmail + '\\nEingang: ' + $json.receivedAt : 'NOTFALL-Anfrage eingegangen (' + $json.receivedAt + ')\\n\\n' + 'Kunde: ' + ($json.customerName || 'unbekannt') + '\\n' + 'Telefon: ' + ($json.phone || 'fehlt, Antwort per E-Mail an ' + $json.senderEmail) + '\\n' + 'Einsatzort: ' + ($json.address || 'fehlt') + '\\n' + 'Gewerk: ' + $json.trade + '\\n\\n' + 'Worum es geht: ' + $json.summary + '\\n\\n' + 'Bitte sofort zurückrufen. Bei Gasgeruch an die Störungsnummer des Gasversorgers bzw. 112 verweisen.' }}",
         "options": {
           "appendAttribution": false
         }
@@ -303,9 +342,12 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1220,
-        300
-      ]
+        1640,
+        180
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "parameters": {
@@ -337,8 +379,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1000,
-        520
+        1400,
+        620
       ]
     },
     {
@@ -357,53 +399,74 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1220,
-        520
-      ]
+        1640,
+        620
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "parameters": {
-        "content": "## Sort customer inquiries for trade businesses (plumbing, heating, HVAC)\n\n**Who it is for:** Handwerksbetriebe (SHK, Elektro) that receive many inquiries by email and lose jobs because nobody answers fast enough.\n\n**What it does**\n1. Reads every new email in the inquiry mailbox (IMAP, works with any provider).\n2. An AI model extracts name, phone, job address, trade, type of job, device and urgency. It never invents missing data.\n3. Real emergencies (water leak, no heating, gas smell) go to the on-call address immediately.\n4. If phone, address or device details are missing, the customer gets a polite German email asking for exactly those.\n5. Every inquiry lands as one row in a Google Sheet, with a status column for the office.\n\n**Setup**\n- Add IMAP and SMTP credentials of your inquiry mailbox.\n- Add an OpenAI credential (or swap the chat model for any other).\n- Create a Google Sheet with a tab `Anfragen` and these headers in row 1: Eingang, Dringlichkeit, Kunde, Telefon, E-Mail, Einsatzort, Im Einzugsgebiet, Gewerk, Art, Gerät, Objekt, Wunschtermin, Zusammenfassung, Fehlende Angaben, Status. Paste its URL into **Save to inquiry sheet**.\n- Edit the **Settings** node: company name, postcode prefixes of your service area, sender address, on-call address.\n\n**Adapt it**\n- Change the trades and the emergency rules in **Extract inquiry details**.\n- Change what counts as missing in **Prepare inquiry**.\n- Replace the on-call email with SMS, Telegram or Signal if your team prefers it.\n\nBuilt by [azurai](https://azurai.de), AI automation for SMEs in Germany, Austria and Switzerland.",
-        "height": 860,
-        "width": 520
+        "content": "## Sort trade business inquiries and ask for missing details\n\n### How it works\n1. Reads each new email in your inquiry mailbox (IMAP) and skips auto-replies and bounces.\n2. An AI model extracts name, phone, job address, trade, device and urgency. Details the customer did not give stay empty.\n3. Emergencies (water leak, no heating, gas smell) are emailed to your on-call address. So is any email the AI could not read.\n4. Every inquiry becomes one row in Google Sheets.\n5. If phone, address or device is missing, the customer gets one email asking for exactly that.\n\nCustomer emails and sheet columns are in German, for plumbing, heating and electrical businesses in Germany, Austria and Switzerland.\n\n### Setup\n- [ ] Connect IMAP and SMTP credentials. Use a mailbox only for inquiries and mark old emails as read first.\n- [ ] Connect OpenAI, or swap in another chat model.\n- [ ] Create a Google Sheet with a tab `Anfragen` and this header row: Eingang, Dringlichkeit, Kunde, Telefon, E-Mail, Einsatzort, Im Einzugsgebiet, Gewerk, Art, Gerät, Objekt, Wunschtermin, Zusammenfassung, Fehlende Angaben, Status\n- [ ] Connect Google Sheets and paste the sheet URL into **Save to inquiry sheet**.\n- [ ] Fill in **Settings**: company, postcode prefixes, sender and on-call address.\n- [ ] Send a test email, then activate. Set an error workflow so failed runs reach you.\n\n### Customization\nChange trades and emergency rules in **Extract inquiry details**, required details in **Prepare inquiry**. AI can misjudge urgency, so keep your emergency phone line.",
+        "width": 540,
+        "height": 820
       },
-      "id": "51e84f91-183c-485c-b5be-3067c917d484",
+      "id": "0dc4437d-fb51-4e95-8581-0330d06ce1c7",
       "name": "Sticky Note",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -600,
-        -120
+        -640,
+        0
       ]
     },
     {
       "parameters": {
-        "content": "### 1. Read and understand\nSettings holds everything you need to change. The AI only extracts what the customer wrote; empty fields stay empty.",
+        "content": "## 1. Receive\nEdit **Settings** first. Detected auto-replies and bounces stop here.",
+        "width": 680,
         "height": 420,
-        "width": 560
+        "color": 7
       },
-      "id": "ea9c53fe-7269-4c3f-888c-ea030f5137d2",
+      "id": "05dc63ed-7100-4a7a-98aa-ef554cf00ea9",
       "name": "Sticky Note1",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        160,
+        -60,
         160
       ]
     },
     {
       "parameters": {
-        "content": "### 2. Decide and act\n- Every inquiry is saved to the sheet.\n- Emergencies alert the on-call team at once.\n- Missing details trigger one follow-up email, except for emergencies (call back instead) and jobs outside the service area.",
-        "height": 800,
-        "width": 660
+        "content": "## 2. Understand\nThe AI extracts only what the customer wrote. The code step then checks service area and missing details.",
+        "width": 620,
+        "height": 620,
+        "color": 7
       },
-      "id": "74dbb560-fbfc-43f5-979d-d2a5aade39e3",
+      "id": "a08b80c6-74d6-479e-9d92-aee4bbcb6e3b",
       "name": "Sticky Note2",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        700,
-        -160
+        660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Act\nAlert first, then log, then ask. No question is sent for emergencies, replies or jobs outside the service area.",
+        "width": 520,
+        "height": 820,
+        "color": 7
+      },
+      "id": "ba1eacf8-48d2-4317-92c0-cc6014c50b9f",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        0
       ]
     }
   ],
@@ -423,7 +486,7 @@
       "main": [
         [
           {
-            "node": "Extract inquiry details",
+            "node": "Skip auto-replies and bounces",
             "type": "main",
             "index": 0
           }
@@ -456,12 +519,12 @@
       "main": [
         [
           {
-            "node": "Sheet row",
+            "node": "Emergency or AI error?",
             "type": "main",
             "index": 0
           },
           {
-            "node": "Emergency?",
+            "node": "Sheet row",
             "type": "main",
             "index": 0
           },
@@ -484,22 +547,33 @@
         ]
       ]
     },
-    "Emergency?": {
+    "Details missing?": {
       "main": [
         [
           {
-            "node": "Alert emergency service",
+            "node": "Ask customer for missing details",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Details missing?": {
+    "Skip auto-replies and bounces": {
       "main": [
         [
           {
-            "node": "Ask customer for missing details",
+            "node": "Extract inquiry details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emergency or AI error?": {
+      "main": [
+        [
+          {
+            "node": "Alert emergency service",
             "type": "main",
             "index": 0
           }

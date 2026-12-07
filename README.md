@@ -11,7 +11,7 @@ Kostenlose, getestete [n8n](https://n8n.io)-Vorlagen für kleine und mittlere Un
 2. Fügen Sie ihn in n8n mit Strg+V bzw. Cmd+V in einen leeren Workflow ein.
 3. Folgen Sie der Anleitung in der gelben Notiz im Workflow und in der README der Vorlage.
 
-Getestet mit n8n 2.48 (selbst gehostet). Die Vorlagen funktionieren auch in n8n Cloud.
+Getestet mit n8n 2.50 (selbst gehostet). Die Vorlagen funktionieren auch in n8n Cloud.
 
 ## English
 Free, tested n8n workflow templates for small and mid-sized businesses in Germany, Austria and Switzerland. Customer-facing texts are in German, node names and setup notes in English.
